@@ -1,0 +1,38 @@
+appId: dev.wstunui.desktop
+productName: Wstun UI
+icon: resources/icon.png
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+  - THIRD_PARTY_NOTICES.md
+extraResources:
+  - from: resources/bin/${os}-${arch}
+    to: wstunnel
+  - from: resources/licenses
+    to: licenses
+asar: true
+npmRebuild: false
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+  identity: null
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  artifactName: '${productName}-${version}-${os}-${arch}-setup.${ext}'
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+portable:
+  artifactName: '${productName}-${version}-${os}-${arch}-portable.${ext}'
+linux:
+  category: Network
+  target:
+    - AppImage
+    - deb
+artifactName: '${productName}-${version}-${os}-${arch}.${ext}'

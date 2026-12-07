@@ -1,0 +1,135 @@
+name: Build desktop applications
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run test:ci-config
+
+  package:
+    needs: verify
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+            args: --mac --arm64
+          - os: macos-latest
+            platform: darwin
+            arch: x64
+            args: --mac --x64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            args: --linux --x64
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            args: --linux --arm64
+          - os: windows-latest
+            platform: win32
+            arch: x64
+            args: --win --x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run prepare:tunnel -- --platform=${{ matrix.platform }} --arch=${{ matrix.arch }}
+      - run: npm run build
+      - name: Package macOS and Windows
+        if: matrix.platform != 'linux'
+        run: npx electron-builder ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Package Linux with repository metadata
+        if: matrix.platform == 'linux'
+        run: >-
+          npx electron-builder ${{ matrix.args }} --publish never
+          "-c.extraMetadata.homepage=${{ github.server_url }}/${{ github.repository }}"
+          "-c.linux.maintainer=${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>"
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: node scripts/checksums.mjs release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wstunui-${{ matrix.platform }}-${{ matrix.arch }}
+          retention-days: 14
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+            release/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wstunui-*
+          path: release-assets
+          merge-multiple: false
+      - run: node scripts/checksums.mjs release-assets --recursive
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/**/*.dmg
+            release-assets/**/*.zip
+            release-assets/**/*.exe
+            release-assets/**/*.AppImage
+            release-assets/**/*.deb
+            release-assets/SHA256SUMS
